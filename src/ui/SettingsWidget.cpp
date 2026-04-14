@@ -50,6 +50,7 @@ SettingsWidget::SettingsWidget(SettingsManager *settingsManager, QWidget *parent
     m_batchRestMinSpin = createSpin(0, 3600);
     m_batchRestMaxSpin = createSpin(0, 3600);
     m_maxRetrySpin = createSpin(0, 100);
+    m_requestTimeoutSpin = createSpin(5, 3600);
     m_maxAssetConcurrencySpin = createSpin(1, 8);
 
     m_autoResumeOnStartCheck = new QCheckBox(QStringLiteral("시작 시 자동 재개 사용 안 함"));
@@ -103,6 +104,7 @@ SettingsWidget::SettingsWidget(SettingsManager *settingsManager, QWidget *parent
     rateForm->addRow(QStringLiteral("배치 휴식 최소"), m_batchRestMinSpin);
     rateForm->addRow(QStringLiteral("배치 휴식 최대"), m_batchRestMaxSpin);
     rateForm->addRow(QStringLiteral("최대 재시도"), m_maxRetrySpin);
+    rateForm->addRow(QStringLiteral("요청 timeout"), m_requestTimeoutSpin);
     rateForm->addRow(QStringLiteral("최대 asset 동시성"), m_maxAssetConcurrencySpin);
 
     auto *resumeGroup = new QGroupBox(QStringLiteral("재개"));
@@ -195,6 +197,7 @@ BackupSettings SettingsWidget::gatherSettings() const
     settings.batchRestMinSec = m_batchRestMinSpin->value();
     settings.batchRestMaxSec = m_batchRestMaxSpin->value();
     settings.maxRetry = m_maxRetrySpin->value();
+    settings.requestTimeoutSec = m_requestTimeoutSpin->value();
     settings.maxAssetConcurrency = m_maxAssetConcurrencySpin->value();
 
     settings.autoResumeOnStart = m_autoResumeOnStartCheck->isChecked();
@@ -233,6 +236,7 @@ void SettingsWidget::applySettings(const BackupSettings &settings)
     m_batchRestMinSpin->setValue(settings.batchRestMinSec);
     m_batchRestMaxSpin->setValue(settings.batchRestMaxSec);
     m_maxRetrySpin->setValue(settings.maxRetry);
+    m_requestTimeoutSpin->setValue(settings.requestTimeoutSec);
     m_maxAssetConcurrencySpin->setValue(settings.maxAssetConcurrency);
 
     m_autoResumeOnStartCheck->setChecked(settings.autoResumeOnStart);

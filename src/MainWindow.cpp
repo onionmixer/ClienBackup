@@ -41,6 +41,16 @@ QMessageBox::Icon verificationDialogIconFromSeverity(BackupCoordinator::Verifica
     }
 }
 
+bool isBackupCompletionPhase(const QString &phaseName)
+{
+    return phaseName == QStringLiteral("full_backup")
+        || phaseName == QStringLiteral("incremental_backup")
+        || phaseName == QStringLiteral("resume_article_backup")
+        || phaseName == QStringLiteral("comment_backup")
+        || phaseName == QStringLiteral("resume_comment_backup");
+}
+
+
 } // namespace
 
 
@@ -428,7 +438,7 @@ void MainWindow::handleRetryFailedRequested()
         return;
     }
 
-    const FailedRetryResult result = m_storageManager->retryFailedJobs(false);
+    const FailedRetryResult result = m_storageManager->retryFailedJobs(true);
     const QString summary = QStringLiteral("failed retry prepare: found=%1 requeued(article=%2, comment=%3) skipped=%4")
                                 .arg(result.foundFailedCount)
                                 .arg(result.requeuedArticleCount)
@@ -1006,6 +1016,10 @@ void MainWindow::appendWorkerLog(const QString &source, const QString &level, co
 
 void MainWindow::applyCompletionResult(const BackupCoordinator::CompletionResult &result)
 {
+    const ProgressSnapshot snapshot = m_progressTracker->snapshot();
+    const bool backupCompleted = (result.stopReason == QStringLiteral("none"))
+        && isBackupCompletionPhase(snapshot.phaseName);
+
     syncProgressCountsFromStorage();
     m_progressTracker->setEtaText(result.etaText);
     m_progressTracker->setSpeedText(result.speedText);
@@ -1013,9 +1027,18 @@ void MainWindow::applyCompletionResult(const BackupCoordinator::CompletionResult
     m_progressTracker->markAutoSaved();
     m_resumeManager->markStopped(result.stopReason, result.stopSummary);
     appendLogLineBySeverity(result.logLine, result.logAsError);
+
     if (result.switchToLogin) {
         m_tabWidget->setCurrentWidget(m_loginWidget);
         statusBar()->showMessage(result.stopSummary);
+        return;
+    }
+
+    statusBar()->showMessage(result.stopSummary);
+    if (backupCompleted) {
+        QMessageBox::information(this,
+                                 QStringLiteral("백업 완료"),
+                                 QStringLiteral("백업 작업이 완료되었습니다.\n\n%1").arg(result.stopSummary));
     }
 }
 

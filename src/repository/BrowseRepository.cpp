@@ -27,8 +27,14 @@ QList<BrowseRecord> BrowseRepository::browseRecords(const QString &typeFilter,
 {
     QList<BrowseRecord> records;
     QSqlDatabase db = QSqlDatabase::database(m_connectionName);
-    const QString effectiveBackupStatusExpr = BackupStateResolver::effectiveBackupStatusExpr();
-    const QString effectiveJobStatusExpr = BackupStateResolver::effectiveJobStatusExpr();
+    const QString effectiveBackupStatusExpr = BackupStateResolver::effectiveBackupStatusExpr(QStringLiteral("s"),
+                                                                                           QStringLiteral("qj"),
+                                                                                           QStringLiteral("qj"),
+                                                                                           QStringLiteral("qj"));
+    const QString effectiveJobStatusExpr = BackupStateResolver::effectiveJobStatusExpr(QStringLiteral("s"),
+                                                                                     QStringLiteral("qj"),
+                                                                                     QStringLiteral("qj"),
+                                                                                     QStringLiteral("qj"));
     const QString entityAuthorExpr = QStringLiteral(
         "CASE "
         "WHEN s.entity_type='article' THEN COALESCE(ar.author_display, s.author_display, '') "
@@ -148,6 +154,98 @@ QList<BrowseRecord> BrowseRepository::browseRecords(const QString &typeFilter,
         query.bindValue(QStringLiteral(":job_status"), jobStatusFilter);
     }
 
+    if (!query.exec()) {
+        return records;
+    }
+
+    while (query.next()) {
+        BrowseRecord record;
+        record.recordKey = query.value(0).toString();
+        record.entityType = query.value(1).toString();
+        record.boardCd = query.value(2).toString();
+        record.title = query.value(3).toString();
+        record.authorDisplay = query.value(4).toString();
+        record.articleSn = query.value(5).toString();
+        record.commentSn = query.value(6).toString();
+        record.sourceUrl = query.value(7).toString();
+        record.canonicalUrl = query.value(8).toString();
+        record.parserVersion = query.value(9).toString();
+        record.statusText = query.value(10).toString();
+        record.jobStatus = query.value(11).toString();
+        record.articleJobStatus = query.value(12).toString();
+        record.commentThreadJobStatus = query.value(13).toString();
+        record.timestampText = query.value(14).toString();
+        record.pageType = query.value(15).toString();
+        record.pageNo = query.value(16).toInt();
+        record.tombstone = query.value(17).toInt() != 0;
+        record.missingHref = query.value(18).toInt() != 0;
+        record.createdAt = fromSqlDate(query.value(19));
+        record.fetchedAt = fromSqlDate(query.value(20));
+        record.jobUpdatedAt = fromSqlDate(query.value(21));
+        record.bodyText = query.value(22).toString();
+        record.localJsonPath = query.value(23).toString();
+        record.localHtmlPath = query.value(24).toString();
+        record.imageCount = query.value(25).toInt();
+        record.mediaCount = query.value(26).toInt();
+        record.currentRevisionNo = query.value(27).toInt();
+        record.latestRevisionNo = query.value(28).toInt();
+        records.append(record);
+    }
+
+    return records;
+}
+
+QList<BrowseRecord> BrowseRepository::browseThreadCommentsByArticle(const QString &articleSn,
+                                                                    const QString &sortOrder) const
+{
+    QList<BrowseRecord> records;
+    if (articleSn.isEmpty()) {
+        return records;
+    }
+
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName);
+    const QString effectiveBackupStatusExpr = BackupStateResolver::effectiveBackupStatusExpr(QStringLiteral("s"),
+                                                                                           QStringLiteral("qj"),
+                                                                                           QStringLiteral("qj"),
+                                                                                           QStringLiteral("qj"));
+    const QString effectiveJobStatusExpr = BackupStateResolver::effectiveJobStatusExpr(QStringLiteral("s"),
+                                                                                     QStringLiteral("qj"),
+                                                                                     QStringLiteral("qj"),
+                                                                                     QStringLiteral("qj"));
+
+    QString sql = QStringLiteral(
+        "SELECT s.record_key, s.entity_type, s.board_cd, s.title, COALESCE(cr.author_display, s.author_display, ''), s.article_sn, s.comment_sn, s.source_url, s.canonical_url, "
+        "s.parser_version, %1, %2, '', '', s.timestamp_text, "
+        "s.page_type, s.page_no, s.tombstone, s.missing_href, s.created_at, COALESCE(cr.fetched_at, s.fetched_at, ''), "
+        "COALESCE(qj.updated_at, s.fetched_at, ''), "
+        "COALESCE(cr.body_text, ''), "
+        "COALESCE(cr.local_json_path, ''), COALESCE(cr.local_html_path, ''), "
+        "COALESCE(cr.image_count, 0), COALESCE(cr.media_count, 0), COALESCE(cr.revision_no, 0), "
+        "COALESCE((SELECT MAX(cr2.revision_no) FROM comment_revisions cr2 WHERE cr2.comment_sn=s.comment_sn), 0) "
+        "FROM seed_items s "
+        "LEFT JOIN job_queue qj ON qj.job_type='comment' AND qj.entity_key=s.record_key "
+        "LEFT JOIN comment_revisions cr ON cr.comment_sn=s.comment_sn "
+        "AND cr.revision_no=(SELECT MAX(cr2.revision_no) FROM comment_revisions cr2 WHERE cr2.comment_sn=s.comment_sn) "
+        "WHERE s.board_cd=:board_cd "
+        "AND s.entity_type='comment' "
+        "AND s.page_type='thread_comments' "
+        "AND s.article_sn=:article_sn")
+        .arg(effectiveBackupStatusExpr, effectiveJobStatusExpr);
+
+    if (sortOrder == QStringLiteral("created_desc")) {
+        sql += QStringLiteral(
+            " ORDER BY datetime(COALESCE(cr.created_at, s.created_at, '')) DESC, "
+            "CAST(COALESCE(NULLIF(s.comment_sn, ''), '0') AS INTEGER) DESC, s.rowid DESC");
+    } else {
+        sql += QStringLiteral(
+            " ORDER BY datetime(COALESCE(cr.created_at, s.created_at, '')) ASC, "
+            "CAST(COALESCE(NULLIF(s.comment_sn, ''), '0') AS INTEGER) ASC, s.rowid ASC");
+    }
+
+    QSqlQuery query(db);
+    query.prepare(sql);
+    query.bindValue(QStringLiteral(":board_cd"), m_boardCd);
+    query.bindValue(QStringLiteral(":article_sn"), articleSn);
     if (!query.exec()) {
         return records;
     }

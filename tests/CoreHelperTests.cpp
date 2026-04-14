@@ -243,6 +243,12 @@ void CoreHelperTests::failureReasonPolicy()
 
     QVERIFY(FailureReasonPolicy::isCommentExcludedFromManualRetry(QStringLiteral("empty_comment_fragment_abnormal")));
     QVERIFY(!FailureReasonPolicy::isCommentExcludedFromManualRetry(QStringLiteral("missing_comment_json")));
+
+    QVERIFY(FailureReasonPolicy::isCommentManualRetryAllowed(QStringLiteral("missing_comment_json")));
+    QVERIFY(FailureReasonPolicy::isCommentManualRetryAllowed(QStringLiteral("empty_comment_fragment_abnormal")));
+    QVERIFY(FailureReasonPolicy::isCommentManualRetryAllowed(QStringLiteral("comment_parser_mismatch")));
+    QVERIFY(!FailureReasonPolicy::isCommentManualRetryAllowed(QString()));
+    QVERIFY(FailureReasonPolicy::isCommentManualRetryAllowed(QString(), true));
 }
 
 QTEST_APPLESS_MAIN(CoreHelperTests)

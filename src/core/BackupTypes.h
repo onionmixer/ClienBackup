@@ -122,6 +122,7 @@ struct BackupSettings {
     int batchRestMinSec = 30;
     int batchRestMaxSec = 90;
     int maxRetry = 5;
+    int requestTimeoutSec = 120;
     int maxAssetConcurrency = 1;
 
     bool autoResumeOnStart = false;

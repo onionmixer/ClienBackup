@@ -49,6 +49,7 @@ private:
     QSpinBox *m_batchRestMinSpin;
     QSpinBox *m_batchRestMaxSpin;
     QSpinBox *m_maxRetrySpin;
+    QSpinBox *m_requestTimeoutSpin;
     QSpinBox *m_maxAssetConcurrencySpin;
 
     QCheckBox *m_autoResumeOnStartCheck;

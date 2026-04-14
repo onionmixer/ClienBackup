@@ -67,6 +67,7 @@ void SettingsManager::load()
     loaded.batchRestMinSec = ini.value(QStringLiteral("batch_rest_min_sec"), loaded.batchRestMinSec).toInt();
     loaded.batchRestMaxSec = ini.value(QStringLiteral("batch_rest_max_sec"), loaded.batchRestMaxSec).toInt();
     loaded.maxRetry = ini.value(QStringLiteral("max_retry"), loaded.maxRetry).toInt();
+    loaded.requestTimeoutSec = qMax(5, ini.value(QStringLiteral("request_timeout_sec"), loaded.requestTimeoutSec).toInt());
     loaded.maxAssetConcurrency = ini.value(QStringLiteral("max_asset_concurrency"), loaded.maxAssetConcurrency).toInt();
     ini.endGroup();
 
@@ -132,6 +133,7 @@ bool SettingsManager::save(const BackupSettings &settings)
     ini.setValue(QStringLiteral("batch_rest_min_sec"), settings.batchRestMinSec);
     ini.setValue(QStringLiteral("batch_rest_max_sec"), settings.batchRestMaxSec);
     ini.setValue(QStringLiteral("max_retry"), settings.maxRetry);
+    ini.setValue(QStringLiteral("request_timeout_sec"), qMax(5, settings.requestTimeoutSec));
     ini.setValue(QStringLiteral("max_asset_concurrency"), settings.maxAssetConcurrency);
     ini.endGroup();
 

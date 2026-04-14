@@ -96,5 +96,19 @@ bool isCommentExcludedFromManualRetry(const QString &reasonCode)
         || normalized == QStringLiteral("comment_parser_mismatch");
 }
 
+bool isCommentManualRetryAllowed(const QString &reasonCode, bool includeUnknownReason)
+{
+    const QString normalized = normalizeReasonCode(reasonCode);
+    if (normalized.isEmpty()) {
+        return includeUnknownReason;
+    }
+
+    if (isCommentRepairableReason(normalized, true)) {
+        return true;
+    }
+
+    return isCommentExcludedFromManualRetry(normalized);
+}
+
 } // namespace FailureReasonPolicy
 

@@ -981,16 +981,10 @@ FailedRetryResult StorageManager::retryFailedJobs(bool includeUnknownReason)
         if (job.jobType == QStringLiteral("article")) {
             allow = true;
         } else if (job.jobType == QStringLiteral("comment")) {
-            if (FailureReasonPolicy::isCommentExcludedFromManualRetry(reasonCode)) {
-                skipReason = reasonCode.isEmpty() ? QStringLiteral("excluded_reason") : reasonCode;
-            } else if (FailureReasonPolicy::isCommentRepairableReason(reasonCode, true)) {
+            if (FailureReasonPolicy::isCommentManualRetryAllowed(reasonCode, includeUnknownReason)) {
                 allow = true;
             } else if (reasonCode.isEmpty()) {
-                if (includeUnknownReason) {
-                    allow = true;
-                } else {
-                    skipReason = QStringLiteral("unknown_reason");
-                }
+                skipReason = QStringLiteral("unknown_reason");
             } else {
                 skipReason = QStringLiteral("not_retryable:%1").arg(reasonCode);
             }
@@ -1252,6 +1246,17 @@ QList<int> StorageManager::revisionNumbers(const QString &recordKey) const
 
     const BrowseRepository repository = browseRepository();
     return repository.revisionNumbers(recordKey);
+}
+
+QList<BrowseRecord> StorageManager::browseThreadCommentsByArticle(const QString &articleSn,
+                                                                  const QString &sortOrder) const
+{
+    if (!ensureDatabaseOpen() || articleSn.isEmpty()) {
+        return {};
+    }
+
+    const BrowseRepository repository = browseRepository();
+    return repository.browseThreadCommentsByArticle(articleSn, sortOrder);
 }
 
 BackupVerificationReport StorageManager::verifyLocalBackup(bool applyRepairQueue)

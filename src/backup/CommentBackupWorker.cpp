@@ -89,6 +89,33 @@ QString commentFailurePayload(const BrowseRecord &row,
     return QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
 }
 
+void archiveCommentParseMismatchFixture(StorageManager *storageManager,
+                                       const QString &url,
+                                       const QString &html,
+                                       const BrowseRecord &row,
+                                       int expectedCount,
+                                       const QString &noteSuffix = QString())
+{
+    if (storageManager == nullptr || html.trimmed().isEmpty()) {
+        return;
+    }
+
+    QString note = QStringLiteral("article_sn=%1 expected=%2").arg(row.articleSn).arg(expectedCount);
+    if (!row.commentSn.isEmpty()) {
+        note += QStringLiteral(" comment_sn=%1").arg(row.commentSn);
+    }
+    if (!noteSuffix.trimmed().isEmpty()) {
+        note += QStringLiteral(" | %1").arg(noteSuffix.trimmed());
+    }
+
+    storageManager->archiveFixture(QStringLiteral("comment_fragment_parse_mismatch"),
+                                   url,
+                                   ResponseClass::NormalHtml,
+                                   html,
+                                   CommentFragmentParser::version(),
+                                   note);
+}
+
 bool downloadBinaryWithRetry(QNetworkAccessManager *network,
                              const BackupSettings &settings,
                              int *requestCount,
@@ -116,6 +143,7 @@ bool downloadBinaryWithRetry(QNetworkAccessManager *network,
                           QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36"));
         request.setRawHeader("Accept", "*/*");
         request.setRawHeader("Referer", referer.toUtf8());
+        request.setTransferTimeout(qMax(5, settings.requestTimeoutSec) * 1000);
 
         ++(*requestCount);
         QNetworkReply *reply = network->get(request);
@@ -318,6 +346,7 @@ void CommentBackupWorker::fetchNext()
                       QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36"));
     request.setRawHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
     request.setRawHeader("Referer", row.canonicalUrl.toUtf8());
+    request.setTransferTimeout(qMax(5, m_settings.requestTimeoutSec) * 1000);
 
     ++m_requestCount;
     emit logMessage(QStringLiteral("comment thread GET %1").arg(request.url().toString()));
@@ -529,7 +558,83 @@ void CommentBackupWorker::handleReply(QNetworkReply *reply)
             return;
         }
 
-        const QString message = QStringLiteral("comment thread parsed with no rows: article=%1").arg(row.articleSn);
+        int expectedCount = row.commentCountExpected;
+        bool probeAttempted = false;
+        ResponseClassification probeClassification;
+        QString probeErrorText;
+        if (expectedCount < 0) {
+            probeAttempted = probeExpectedCommentCount(row,
+                                                       &expectedCount,
+                                                       &probeClassification,
+                                                       &probeErrorText);
+
+            if (m_stopRequested) {
+                reply->deleteLater();
+                finishStopped(QStringLiteral("comment backup 중단됨: stored=%1 pending=%2")
+                                  .arg(m_storedCount)
+                                  .arg(qMax(0, m_queue.size() - m_index)),
+                              &row);
+                return;
+            }
+
+            if (probeAttempted && isSessionRecoveryClass(probeClassification.responseClass)) {
+                const QString summary = QStringLiteral("session recovery required: %1 | article=%2")
+                                            .arg(sessionRecoveryMessage(probeClassification.responseClass), row.articleSn);
+                emit errorMessage(summary);
+                m_storageManager->setJobStatus(QStringLiteral("comment"), row.recordKey, QStringLiteral("retry_wait"));
+                m_busy = false;
+                m_activeReply = nullptr;
+                emit busyStateChanged(false);
+                reply->deleteLater();
+                emit finished(false, summary);
+                return;
+            }
+
+            if (probeAttempted
+                && probeClassification.responseClass == ResponseClass::ForbiddenErrorPage
+                && probeClassification.tombstoneCandidate) {
+                m_storageManager->setJobStatus(QStringLiteral("comment"), row.recordKey, QStringLiteral("tombstone"));
+                emit logMessage(QStringLiteral("comment thread tombstone classified from parse-mismatch detail probe: article=%1")
+                                    .arg(row.articleSn));
+                reply->deleteLater();
+                ++m_index;
+                fetchNext();
+                return;
+            }
+
+            if (probeAttempted && expectedCount == 0) {
+                m_storageManager->setJobStatus(QStringLiteral("comment"), row.recordKey, QStringLiteral("done"));
+                emit logMessage(QStringLiteral("zero_comment_thread_confirmed: article=%1 (detail probe after parse mismatch)").arg(row.articleSn));
+                reply->deleteLater();
+                ++m_index;
+                fetchNext();
+                return;
+            }
+
+            if (probeAttempted && !probeErrorText.trimmed().isEmpty()) {
+                emit logMessage(QStringLiteral("comment parse mismatch probe unresolved: article=%1 detail=%2")
+                                    .arg(row.articleSn, probeErrorText));
+            }
+        }
+
+        QString message;
+        if (expectedCount > 0) {
+            message = QStringLiteral("comment thread parsed with no rows but expected=%1: article=%2")
+                          .arg(expectedCount)
+                          .arg(row.articleSn);
+        } else if (probeAttempted && !probeErrorText.trimmed().isEmpty()) {
+            message = QStringLiteral("comment thread parsed with no rows: article=%1 detail=%2")
+                          .arg(row.articleSn, probeErrorText);
+        } else {
+            message = QStringLiteral("comment thread parsed with no rows: article=%1").arg(row.articleSn);
+        }
+
+        archiveCommentParseMismatchFixture(m_storageManager,
+                                           url,
+                                           html,
+                                           row,
+                                           expectedCount,
+                                           probeErrorText);
         emit errorMessage(message);
         m_storageManager->setJobStatus(QStringLiteral("comment"),
                                        row.recordKey,
@@ -854,6 +959,7 @@ bool CommentBackupWorker::probeExpectedCommentCount(const BrowseRecord &row,
                       QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36"));
     request.setRawHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
     request.setRawHeader("Referer", probeUrl.toUtf8());
+    request.setTransferTimeout(qMax(5, m_settings.requestTimeoutSec) * 1000);
 
     ++m_requestCount;
     emit logMessage(QStringLiteral("comment empty probe GET %1").arg(probeUrl));

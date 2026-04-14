@@ -81,7 +81,7 @@ QList<CommentDetailRecord> CommentFragmentParser::parse(const QString &boardCd,
 QList<QString> CommentFragmentParser::splitRows(const QString &html)
 {
     QList<int> starts;
-    const QRegularExpression marker(QStringLiteral(R"rx(<div[^>]*(?:data-role="comment-row"|class="[^"]*\bcomment-row\b[^"]*")[^>]*>)rx"));
+    const QRegularExpression marker(QStringLiteral(R"rx(<div[^>]*(?:data-role="comment-row"|class="[^"]*\bcomment[-_]row\b[^"]*")[^>]*>)rx"));
     QRegularExpressionMatchIterator it = marker.globalMatch(html);
     while (it.hasNext()) {
         starts.append(it.next().capturedStart());
@@ -119,21 +119,45 @@ CommentDetailRecord CommentFragmentParser::parseRow(const QString &boardCd,
     if (record.commentSn.isEmpty()) {
         record.commentSn = extractFirst(rowHtml, QRegularExpression(QStringLiteral(R"rx(id="setLikeCount_(\d+)")rx")));
     }
+    if (record.commentSn.isEmpty()) {
+        record.commentSn = extractFirst(rowHtml, QRegularExpression(QStringLiteral(R"rx(id="singo(?:Reason|Date)_(\d+)")rx")));
+    }
+    if (record.commentSn.isEmpty()) {
+        record.commentSn = extractFirst(rowHtml, QRegularExpression(QStringLiteral(R"rx(ui\.singoActionReason\([^\)]*'?(\d+)'?\))rx")));
+    }
 
     record.authorDisplay = stripHtml(extractFirst(
         rowHtml,
         QRegularExpression(QStringLiteral(
-            R"rx(<(?:span|div)[^>]*class="[^"]*\b(?:nickname|comment_nick|comment_author)\b[^"]*"[^>]*>(.*?)</(?:span|div)>)rx"),
+            R"rx(<(?:span|div)[^>]*class="[^"]*\b(?:nickname|nick|comment[-_]nick|comment[-_]author)\b[^"]*"[^>]*>(.*?)</(?:span|div)>)rx"),
             QRegularExpression::DotMatchesEverythingOption)));
 
     record.bodyHtml = extractDivBlock(rowHtml, QStringLiteral("comment_view"));
-    record.bodyText = stripHtml(record.bodyHtml);
+    if (record.bodyHtml.isEmpty()) {
+        record.bodyHtml = extractDivBlock(rowHtml, QStringLiteral("comment_content"));
+    }
+    if (record.bodyHtml.isEmpty()) {
+        record.bodyHtml = extractDivBlock(rowHtml, QStringLiteral("comment_body"));
+    }
+
+    const bool blockedRow = rowHtml.contains(QStringLiteral("blocked"), Qt::CaseInsensitive)
+        || rowHtml.contains(QStringLiteral("삭제 되었습니다"))
+        || rowHtml.contains(QStringLiteral("관리자에 의해 삭제되었습니다"));
+    if (blockedRow && record.bodyHtml.isEmpty()) {
+        const QString blockedText = stripHtml(rowHtml);
+        record.bodyText = blockedText.isEmpty() ? QStringLiteral("삭제된 댓글") : blockedText;
+        record.bodyHtml = QStringLiteral("<p>%1</p>").arg(record.bodyText.toHtmlEscaped());
+        record.tombstone = true;
+        record.tombstoneReason = record.bodyText;
+    } else {
+        record.bodyText = stripHtml(record.bodyHtml);
+    }
     record.images = extractImages(record.bodyHtml);
     record.media = extractMedia(rowHtml, record.bodyHtml);
 
     const QString timestampBlock = stripHtml(extractFirst(
         rowHtml,
-        QRegularExpression(QStringLiteral(R"rx(<span[^>]*class="[^"]*\btimestamp\b[^"]*"[^>]*>(.*?)</span>)rx"),
+        QRegularExpression(QStringLiteral(R"rx(<(?:span|div)[^>]*class="[^"]*\b(?:timestamp|comment[_-]timestamp|comment[_-]time|time)\b[^"]*"[^>]*>(.*?)</(?:span|div)>)rx"),
                            QRegularExpression::DotMatchesEverythingOption)));
     record.createdAtText = timestampBlock;
     record.updatedAtText = QString();

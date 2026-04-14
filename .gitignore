@@ -1,5 +1,9 @@
-/PLAN_DEV.md
+/PLAN_*
 /*.png
 
 /build/
 /.codex
+/backup_root/
+/profile/
+/state/
+/config/

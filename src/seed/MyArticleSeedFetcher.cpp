@@ -154,6 +154,7 @@ void MyArticleSeedFetcher::fetchPage(SeedPageType type, int pageNo)
                       QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36"));
     request.setRawHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
     request.setRawHeader("Referer", "https://www.clien.net/");
+    request.setTransferTimeout(qMax(5, m_settings.requestTimeoutSec) * 1000);
 
     ++m_requestCount;
     emit logMessage(QStringLiteral("GET %1").arg(request.url().toString()));

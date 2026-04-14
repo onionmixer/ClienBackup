@@ -53,6 +53,8 @@ private slots:
     void parseArticleDetail();
     void parseArticleDetailCommentCountFromHiddenInput();
     void parseCommentFragment();
+    void parseCommentFragmentLegacyMarkers();
+    void parseCommentFragmentBlockedRows();
     void writeManifestAndSchemaVersion();
     void fallbackToReadOnlyForFutureSchema();
     void fallbackToReadOnlyForFutureBackupRootVersion();
@@ -65,6 +67,7 @@ private slots:
     void seedUpsertPreservesFailedCommentPayloadReason();
     void verifyLocalBackupSkipsFailedCommentRepairForEmptyFragmentReason();
     void retryFailedJobsRespectsReasonPolicy();
+    void browseThreadCommentsByArticleUsesLatestRevision();
     void verifyLocalBackup();
 };
 
@@ -178,6 +181,60 @@ void ParserTests::parseCommentFragment()
     QCOMPARE(comments.at(1).media.at(1).canonicalUrl, QStringLiteral("https://cdn.example.com/comment-gif.mp4"));
     QCOMPARE(comments.at(1).media.at(1).alternateCanonicalUrl, QStringLiteral("https://cdn.example.com/comment-gif.gif"));
     QCOMPARE(comments.at(1).media.at(1).posterCanonicalUrl, QStringLiteral("https://cdn.example.com/comment-gif-thumb.jpg"));
+}
+
+void ParserTests::parseCommentFragmentLegacyMarkers()
+{
+    const QString html = QStringLiteral(R"raw(
+<div class="comment_row" data-comment-sn="15059991">
+  <div class="comment_author"><span class="nick">legacyUser</span></div>
+  <div class="comment_content">
+    <p>레거시 댓글 본문</p>
+  </div>
+  <div class="comment_time">2026-04-15 02:30:19</div>
+</div>
+)raw");
+
+    const QList<CommentDetailRecord> comments = CommentFragmentParser::parse(
+        QStringLiteral("park"),
+        QStringLiteral("19990001"),
+        QStringLiteral("https://www.clien.net/service/board/park/19990001"),
+        html);
+
+    QCOMPARE(comments.size(), 1);
+    QCOMPARE(comments.at(0).commentSn, QStringLiteral("15059991"));
+    QCOMPARE(comments.at(0).authorDisplay, QStringLiteral("legacyUser"));
+    QCOMPARE(comments.at(0).createdAtText, QStringLiteral("2026-04-15 02:30:19"));
+    QVERIFY(comments.at(0).bodyText.contains(QStringLiteral("레거시 댓글 본문")));
+}
+
+void ParserTests::parseCommentFragmentBlockedRows()
+{
+    const QString html = QStringLiteral(R"raw(
+<div class="comment_row blocked re" data-role="comment-row">
+  <button class="button_info" data-toggle="dropdown" onclick="ui.singoActionReason('', '106709631')">
+    <span class="fa fa-info-circle"></span>
+  </button>
+  <div class="dropdown-menu singo_info">
+    <div class="singo_item">
+      <div class="singo_title">사유</div>
+      <div class="singo_comments" data-role="singo-reason" id="singoReason_106709631">-</div>
+    </div>
+  </div>
+  <span>관리자에 의해 삭제되었습니다.</span>
+</div>
+)raw");
+
+    const QList<CommentDetailRecord> comments = CommentFragmentParser::parse(
+        QStringLiteral("park"),
+        QStringLiteral("19990002"),
+        QStringLiteral("https://www.clien.net/service/board/park/19990002"),
+        html);
+
+    QCOMPARE(comments.size(), 1);
+    QCOMPARE(comments.at(0).commentSn, QStringLiteral("106709631"));
+    QVERIFY(comments.at(0).tombstone);
+    QVERIFY(comments.at(0).bodyText.contains(QStringLiteral("관리자에 의해 삭제되었습니다")));
 }
 
 void ParserTests::writeManifestAndSchemaVersion()
@@ -871,6 +928,16 @@ void ParserTests::retryFailedJobsRespectsReasonPolicy()
         row.canonicalUrl = row.sourceUrl;
         page.entries.append(row);
     }
+    {
+        SeedRowRecord row;
+        row.type = SeedPageType::Articles;
+        row.boardCd = QStringLiteral("park");
+        row.articleSn = QStringLiteral("19140003");
+        row.title = QStringLiteral("failed retry article 3");
+        row.sourceUrl = QStringLiteral("https://www.clien.net/service/board/park/19140003");
+        row.canonicalUrl = row.sourceUrl;
+        page.entries.append(row);
+    }
     page.entryCount = page.entries.size();
     QVERIFY(storage.upsertSeedPage(page));
 
@@ -890,6 +957,7 @@ void ParserTests::retryFailedJobsRespectsReasonPolicy()
 
     const QString key1 = RecordKey::article(QStringLiteral("19140001"));
     const QString key2 = RecordKey::article(QStringLiteral("19140002"));
+    const QString key3 = RecordKey::article(QStringLiteral("19140003"));
 
     QVERIFY(storage.setJobStatus(QStringLiteral("article"),
                                  key1,
@@ -903,14 +971,20 @@ void ParserTests::retryFailedJobsRespectsReasonPolicy()
                                  key2,
                                  QStringLiteral("failed"),
                                  QStringLiteral(R"({"last_failure_reason":"missing_comment_json"})")));
+    QVERIFY(storage.setJobStatus(QStringLiteral("comment"),
+                                 key3,
+                                 QStringLiteral("failed"),
+                                 QString()));
 
-    const FailedRetryResult retryResult = storage.retryFailedJobs(false);
-    QCOMPARE(retryResult.foundFailedCount, 3);
+    const FailedRetryResult retryResult = storage.retryFailedJobs(true);
+    QCOMPARE(retryResult.foundFailedCount, 4);
     QCOMPARE(retryResult.requeuedArticleCount, 1);
-    QCOMPARE(retryResult.requeuedCommentCount, 1);
-    QCOMPARE(retryResult.skippedCount, 1);
+    QCOMPARE(retryResult.requeuedCommentCount, 3);
+    QCOMPARE(retryResult.skippedCount, 0);
     QVERIFY(retryResult.requeuedArticleKeys.contains(key1));
+    QVERIFY(retryResult.requeuedCommentKeys.contains(key1));
     QVERIFY(retryResult.requeuedCommentKeys.contains(key2));
+    QVERIFY(retryResult.requeuedCommentKeys.contains(key3));
 
     const QString connectionName = QStringLiteral("parser_test_retry_failed_policy");
     QString articleStatus;
@@ -948,10 +1022,119 @@ void ParserTests::retryFailedJobsRespectsReasonPolicy()
     QSqlDatabase::removeDatabase(connectionName);
 
     QCOMPARE(articleStatus, QStringLiteral("queued"));
-    QCOMPARE(commentStatus1, QStringLiteral("failed"));
+    QCOMPARE(commentStatus1, QStringLiteral("queued"));
     QCOMPARE(commentStatus2, QStringLiteral("queued"));
     QVERIFY(articlePayload.contains(QStringLiteral("\"manual_retry_requested\":true")));
     QVERIFY(commentPayload2.contains(QStringLiteral("\"manual_retry_source\":\"failed_retry_button\"")));
+}
+
+void ParserTests::browseThreadCommentsByArticleUsesLatestRevision()
+{
+    QTemporaryDir tempDir;
+    QVERIFY2(tempDir.isValid(), "temporary directory missing");
+
+    BackupSettings settings;
+    settings.backupRoot = tempDir.path();
+    settings.boardCd = QStringLiteral("park");
+
+    StorageManager storage;
+    storage.applySettings(settings);
+    QVERIFY(storage.initializeDatabase());
+
+    SeedPageSnapshot page;
+    page.parserVersion = QStringLiteral("2026.04.13-a");
+    page.type = SeedPageType::Articles;
+    page.pageNo = 0;
+    {
+        SeedRowRecord row;
+        row.type = SeedPageType::Articles;
+        row.title = QStringLiteral("댓글 조회 검증용 글");
+        row.authorDisplay = QStringLiteral("onionmixer");
+        row.sourceUrl = QStringLiteral("https://www.clien.net/service/board/park/19110001");
+        row.canonicalUrl = row.sourceUrl;
+        row.boardCd = QStringLiteral("park");
+        row.articleSn = QStringLiteral("19110001");
+        row.timestampText = QStringLiteral("2026-04-14 10:00:00");
+        row.createdAt = QDateTime::fromString(QStringLiteral("2026-04-14T10:00:00"), Qt::ISODate);
+        page.entries.append(row);
+    }
+    page.entryCount = page.entries.size();
+    QVERIFY(storage.upsertSeedPage(page));
+
+    ArticleDetailRecord article;
+    article.articleSn = QStringLiteral("19110001");
+    article.boardCd = QStringLiteral("park");
+    article.title = QStringLiteral("댓글 조회 검증용 글");
+    article.authorDisplay = QStringLiteral("onionmixer");
+    article.sourceUrl = QStringLiteral("https://www.clien.net/service/board/park/19110001");
+    article.canonicalUrl = article.sourceUrl;
+    article.parserVersion = QStringLiteral("2026.04.13-a");
+    article.createdAtText = QStringLiteral("2026-04-14 10:00:00");
+    article.createdAt = QDateTime::fromString(QStringLiteral("2026-04-14T10:00:00"), Qt::ISODate);
+    article.fetchedAt = QDateTime::currentDateTime();
+    article.bodyHtml = QStringLiteral("<p>본문</p>");
+    article.bodyText = QStringLiteral("본문");
+    int articleRevisionNo = 0;
+    QVERIFY(storage.saveArticleRevision(article, &articleRevisionNo));
+
+    CommentDetailRecord commentA;
+    commentA.articleSn = QStringLiteral("19110001");
+    commentA.commentSn = QStringLiteral("15050010");
+    commentA.boardCd = QStringLiteral("park");
+    commentA.authorDisplay = QStringLiteral("alpha");
+    commentA.sourceUrl = QStringLiteral("https://www.clien.net/service/board/park/19110001?c=true#15050010");
+    commentA.canonicalUrl = QStringLiteral("https://www.clien.net/service/board/park/19110001");
+    commentA.parserVersion = QStringLiteral("2026.04.13-a");
+    commentA.createdAtText = QStringLiteral("2026-04-14 10:05:00");
+    commentA.updatedAtText = QStringLiteral("-");
+    commentA.createdAt = QDateTime::fromString(QStringLiteral("2026-04-14T10:05:00"), Qt::ISODate);
+    commentA.fetchedAt = QDateTime::currentDateTime();
+    commentA.bodyHtml = QStringLiteral("<p>A</p>");
+    commentA.bodyText = QStringLiteral("first comment");
+    int commentRevisionNo = 0;
+    QVERIFY(storage.saveCommentRevision(commentA, &commentRevisionNo));
+    QCOMPARE(commentRevisionNo, 1);
+
+    CommentDetailRecord commentBv1;
+    commentBv1.articleSn = QStringLiteral("19110001");
+    commentBv1.commentSn = QStringLiteral("15050020");
+    commentBv1.boardCd = QStringLiteral("park");
+    commentBv1.authorDisplay = QStringLiteral("beta-old");
+    commentBv1.sourceUrl = QStringLiteral("https://www.clien.net/service/board/park/19110001?c=true#15050020");
+    commentBv1.canonicalUrl = QStringLiteral("https://www.clien.net/service/board/park/19110001");
+    commentBv1.parserVersion = QStringLiteral("2026.04.13-a");
+    commentBv1.createdAtText = QStringLiteral("2026-04-14 10:10:00");
+    commentBv1.updatedAtText = QStringLiteral("-");
+    commentBv1.createdAt = QDateTime::fromString(QStringLiteral("2026-04-14T10:10:00"), Qt::ISODate);
+    commentBv1.fetchedAt = QDateTime::currentDateTime();
+    commentBv1.bodyHtml = QStringLiteral("<p>B1</p>");
+    commentBv1.bodyText = QStringLiteral("second comment old");
+    QVERIFY(storage.saveCommentRevision(commentBv1, &commentRevisionNo));
+    QCOMPARE(commentRevisionNo, 1);
+
+    CommentDetailRecord commentBv2 = commentBv1;
+    commentBv2.authorDisplay = QStringLiteral("beta-new");
+    commentBv2.updatedAtText = QStringLiteral("2026-04-14 10:12:00");
+    commentBv2.updatedAt = QDateTime::fromString(QStringLiteral("2026-04-14T10:12:00"), Qt::ISODate);
+    commentBv2.fetchedAt = QDateTime::currentDateTime().addSecs(5);
+    commentBv2.bodyHtml = QStringLiteral("<p>B2</p>");
+    commentBv2.bodyText = QStringLiteral("second comment new");
+    QVERIFY(storage.saveCommentRevision(commentBv2, &commentRevisionNo));
+    QCOMPARE(commentRevisionNo, 2);
+
+    const QList<BrowseRecord> ascRows = storage.browseThreadCommentsByArticle(QStringLiteral("19110001"), QStringLiteral("created_asc"));
+    QCOMPARE(ascRows.size(), 2);
+    QCOMPARE(ascRows.at(0).commentSn, QStringLiteral("15050010"));
+    QCOMPARE(ascRows.at(1).commentSn, QStringLiteral("15050020"));
+    QCOMPARE(ascRows.at(1).currentRevisionNo, 2);
+    QCOMPARE(ascRows.at(1).latestRevisionNo, 2);
+    QCOMPARE(ascRows.at(1).authorDisplay, QStringLiteral("beta-new"));
+    QCOMPARE(ascRows.at(1).bodyText, QStringLiteral("second comment new"));
+
+    const QList<BrowseRecord> descRows = storage.browseThreadCommentsByArticle(QStringLiteral("19110001"), QStringLiteral("created_desc"));
+    QCOMPARE(descRows.size(), 2);
+    QCOMPARE(descRows.at(0).commentSn, QStringLiteral("15050020"));
+    QCOMPARE(descRows.at(1).commentSn, QStringLiteral("15050010"));
 }
 
 void ParserTests::verifyLocalBackup()

@@ -83,6 +83,8 @@ public slots:
                                       const QString &sortOrder = QStringLiteral("created_desc")) const;
     BrowseRecord browseRecord(const QString &recordKey, int revisionNo = 0) const;
     QList<int> revisionNumbers(const QString &recordKey) const;
+    QList<BrowseRecord> browseThreadCommentsByArticle(const QString &articleSn,
+                                                      const QString &sortOrder = QStringLiteral("created_asc")) const;
     BackupVerificationReport verifyLocalBackup(bool applyRepairQueue = false);
 
 signals:

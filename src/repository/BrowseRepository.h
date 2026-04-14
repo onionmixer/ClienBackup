@@ -15,6 +15,8 @@ public:
                                       const QString &sortOrder) const;
     BrowseRecord browseRecord(const QString &recordKey, int revisionNo) const;
     QList<int> revisionNumbers(const QString &recordKey) const;
+    QList<BrowseRecord> browseThreadCommentsByArticle(const QString &articleSn,
+                                                      const QString &sortOrder = QStringLiteral("created_asc")) const;
 
 private:
     QString m_connectionName;
